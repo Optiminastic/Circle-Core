@@ -52,6 +52,11 @@ _DEFS: tuple[ResourceDef, ...] = (
     ResourceDef("interview-banks", "interview_banks", "id"),
     ResourceDef("screening-banks", "screening_banks", "id"),
     ResourceDef("iq-bank", "iq_bank", "id"),
+    # Culture-fit question bank — a single shared record whose sections (e.g.
+    # Accountability, Candour, Resilience) HR creates freely, each holding many
+    # choice or free-text questions. Sent to a candidate via a TestInvite
+    # (kind "culture-fit") and answered on the public /culture-fit/[token] page.
+    ResourceDef("culture-fit-banks", "culture_fit_banks", "id"),
     # Take-home assignment files HR can reuse per role, instead of uploading a
     # fresh file every time they send a take-home invite (see TestInvite kind
     # 'take-home'). The uploaded file itself lives in the generic documents

@@ -25,6 +25,7 @@ from app.api.routes import (
     candidate_handoff,
     candidate_promote,
     candidate_search,
+    culture_fit_public,
     doc_requests,
     documents,
     employee_codes,
@@ -327,6 +328,7 @@ def create_app() -> FastAPI:
     app.include_router(interview_public.router)
     # Public candidate test endpoints (/api/public/test/*) — write-once results.
     app.include_router(test_public.router)
+    app.include_router(culture_fit_public.router)
     # Token-gated exit-handover routes must precede the generic resources router.
     app.include_router(exit_handover.router)
     # Candidate-handoff "mark arrived" must precede the generic resources router so
