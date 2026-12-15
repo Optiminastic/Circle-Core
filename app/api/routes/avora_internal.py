@@ -75,7 +75,11 @@ def employee_compensation(
     employee = _employee_by_email(repo, email)
     onboarding = repo.get(_ONBOARDING, str(employee["candidateId"])) if employee.get("candidateId") else None
     offer_letter = (onboarding or {}).get("offerLetter")
-    return avora_export.compensation_for(employee, offer_letter if isinstance(offer_letter, dict) else None)
+    return avora_export.compensation_for(
+        employee,
+        offer_letter if isinstance(offer_letter, dict) else None,
+        onboarding if isinstance(onboarding, dict) else None,
+    )
 
 
 def _requests_of(repo: DocumentRepository, employee: dict[str, Any]) -> list[dict[str, Any]]:

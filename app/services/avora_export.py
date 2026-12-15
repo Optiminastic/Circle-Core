@@ -21,10 +21,15 @@ _EXCLUDED_DOCUMENT_CATEGORIES = frozenset({"avatar", "Welcome Photo"})
 _LAKH = 100_000
 _LAKH_PATTERN = re.compile(r"lpa|lakh|\bl\b", re.IGNORECASE)
 _NON_NUMERIC = re.compile(r"[^0-9.]")
+# A bare figure below this is a lakh count ("6", "4.6"), not rupees: nobody is
+# paid under 1,000 rupees a year, and nobody writes 1,000+ lakh (10 crore) as
+# a bare number. The same line `parseCtcLpa` (fe/lib/utils.ts) draws. Before
+# this, "6" left here as 6 rupees and Avora's sync wrote it over real salaries.
+_BARE_LAKH_BELOW = 1_000
 
 
 def parse_annual_ctc(value: Any) -> int | None:
-    """Free-text CTC ("12 LPA", "1,80,000", "180000") to annual rupees.
+    """Free-text CTC ("12 LPA", "6", "1,80,000", "180000") to annual rupees.
 
     Mirrors the frontend's `parseAnnualCtc` (fe/lib/ctc.ts) so both read a
     value the same way.
@@ -37,7 +42,7 @@ def parse_annual_ctc(value: Any) -> int | None:
         return None
     if number <= 0:
         return None
-    if _LAKH_PATTERN.search(value):
+    if _LAKH_PATTERN.search(value) or number < _BARE_LAKH_BELOW:
         return round(number * _LAKH)
     return round(number)
 
@@ -66,12 +71,30 @@ def _offer_ctc(offer: dict[str, Any]) -> int | None:
     return round(value)
 
 
+def salary_account_created(onboarding: dict[str, Any] | None) -> bool | None:
+    """Whether HR has marked the company salary account as opened.
+
+    None when there is no onboarding record to say (someone added straight to
+    the directory): Avora then keeps whatever it already knew rather than
+    reading "no record" as "not created".
+    """
+    if onboarding is None:
+        return None
+    return bool(onboarding.get("salaryAccountCreatedAt"))
+
+
 def compensation_for(
-    employee: dict[str, Any], offer_letter: dict[str, Any] | None = None
+    employee: dict[str, Any],
+    offer_letter: dict[str, Any] | None = None,
+    onboarding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The employee record is the current truth (it moves with appraisals);
     the offer letter HR built at hiring fills whatever the record lacks. Its
-    figures are exact numbers, unlike the record's free-text CTC."""
+    figures are exact numbers, unlike the record's free-text CTC.
+
+    `bank` is the person's PERSONAL account, as they gave it to Circle. Avora
+    keeps it apart from the company salary account it holds itself.
+    """
     details = employee.get("personalDetails") or {}
     offer = offer_letter or {}
     annual = parse_annual_ctc(employee.get("annualCtc"))
@@ -93,6 +116,7 @@ def compensation_for(
             "account_number": _text(details.get("accountNumber")),
             "ifsc_code": _text(details.get("ifsc")),
         },
+        "salary_account_created": salary_account_created(onboarding),
     }
 
 

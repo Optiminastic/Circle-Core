@@ -19,6 +19,8 @@ AVORA_SECRET = "test-avora-secret"
 @pytest.mark.parametrize(
     ("text", "expected"),
     [("12 LPA", 1_200_000), ("12.5 lakh", 1_250_000), ("1,80,000", 180_000), ("180000", 180_000),
+     # A bare figure under 1,000 is lakhs: "6" is 6 LPA, never six rupees.
+     ("6", 600_000), ("4.6", 460_000), ("5.40", 540_000), ("1160000", 1_160_000),
      ("", None), (None, None), ("TBD", None), ("0", None)],
 )
 def test_parse_annual_ctc(text: Any, expected: int | None) -> None:
@@ -36,6 +38,7 @@ def test_compensation_mapping() -> None:
         "employee_code": "EMP-1", "annual_ctc_text": "6 LPA", "annual_ctc_inr": 600_000,
         "pf_enabled": True, "joining_date": "2026-08-21",
         "bank": {"bank_name": "HDFC", "account_number": "123456789", "ifsc_code": "HDFC0001234"},
+        "salary_account_created": None,
     }
 
 
@@ -453,3 +456,11 @@ def test_appraisals_and_assets_are_only_the_persons_own(client: Any) -> None:
     assert [a["id"] for a in appraisals["appraisals"]] == ["AP-1"]
     assert [a["id"] for a in _get(client, "/assets?email=asha@corp.io").json()["assets"]] == ["AST-1"]
     assert _get(client, "/appraisals?email=ravi@corp.io").json()["appraisals"] == []
+
+
+def test_salary_account_flag_comes_from_onboarding() -> None:
+    """Unknown without an onboarding record, so Avora keeps what it knew."""
+    assert compensation_for({"id": "EMP-1"})["salary_account_created"] is None
+    done = {"salaryAccountCreatedAt": "2026-12-15T10:00:00Z"}
+    assert compensation_for({"id": "EMP-1"}, None, done)["salary_account_created"] is True
+    assert compensation_for({"id": "EMP-1"}, None, {})["salary_account_created"] is False
