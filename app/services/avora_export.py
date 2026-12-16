@@ -83,6 +83,23 @@ def salary_account_created(onboarding: dict[str, Any] | None) -> bool | None:
     return bool(onboarding.get("salaryAccountCreatedAt"))
 
 
+def salary_account(onboarding: dict[str, Any] | None) -> dict[str, str | None] | None:
+    """The company salary account HR entered on the onboarding card, or None.
+
+    Separate from `bank` (the person's personal account): Avora writes this one
+    into the salary account payroll pays into.
+    """
+    account = (onboarding or {}).get("salaryAccount")
+    if not isinstance(account, dict):
+        return None
+    return {
+        "holder_name": _text(account.get("holderName")),
+        "bank_name": _text(account.get("bankName")),
+        "account_number": _text(account.get("accountNumber")),
+        "ifsc_code": _text(account.get("ifsc")),
+    }
+
+
 def compensation_for(
     employee: dict[str, Any],
     offer_letter: dict[str, Any] | None = None,
@@ -117,6 +134,7 @@ def compensation_for(
             "ifsc_code": _text(details.get("ifsc")),
         },
         "salary_account_created": salary_account_created(onboarding),
+        "salary_account": salary_account(onboarding),
     }
 
 

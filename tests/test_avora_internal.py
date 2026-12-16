@@ -39,6 +39,7 @@ def test_compensation_mapping() -> None:
         "pf_enabled": True, "joining_date": "2026-08-21",
         "bank": {"bank_name": "HDFC", "account_number": "123456789", "ifsc_code": "HDFC0001234"},
         "salary_account_created": None,
+        "salary_account": None,
     }
 
 
@@ -464,3 +465,12 @@ def test_salary_account_flag_comes_from_onboarding() -> None:
     done = {"salaryAccountCreatedAt": "2026-12-15T10:00:00Z"}
     assert compensation_for({"id": "EMP-1"}, None, done)["salary_account_created"] is True
     assert compensation_for({"id": "EMP-1"}, None, {})["salary_account_created"] is False
+
+
+def test_salary_account_details_come_from_onboarding() -> None:
+    onboarding = {"salaryAccount": {"holderName": "Asha", "bankName": "Kotak Mahindra Bank",
+                                    "accountNumber": "1234567890", "ifsc": "KKBK0000958"}}
+    out = compensation_for({"id": "EMP-1"}, None, onboarding)["salary_account"]
+    assert out == {"holder_name": "Asha", "bank_name": "Kotak Mahindra Bank",
+                   "account_number": "1234567890", "ifsc_code": "KKBK0000958"}
+    assert compensation_for({"id": "EMP-1"}, None, {})["salary_account"] is None
