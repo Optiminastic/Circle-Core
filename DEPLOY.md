@@ -74,7 +74,11 @@ curl -fsS https://api.circle.optiminastic.com/api/health   # {"status":"ok","dat
 Then load the Vercel frontend and confirm data + Question Library.
 
 ## Day-2
-- Redeploy: `git pull && docker compose up -d --build`
+- Redeploy: `git pull && GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build --force-recreate api`
+  (`--force-recreate` matters: without it Compose can decide nothing changed
+  and leave the old container running. Verify with
+  `curl -fsS http://localhost:8000/api/health` — its `git_sha` should match
+  `git rev-parse HEAD`.)
 - Logs/restart: `docker compose logs -f api` · `docker compose restart api`
 - **DB backup (you own it now):**
   `docker compose exec -T db pg_dump -U circle circle | gzip > /opt/backups/circle-$(date +%F).sql.gz`

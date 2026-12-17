@@ -29,6 +29,12 @@ RUN pip install -r requirements.txt
 # Application code.
 COPY . .
 
+# Baked in by docker-compose's build.args (set from `git rev-parse HEAD` at
+# deploy time) and surfaced on /api/health, so a deploy can prove the running
+# container is the commit it just built, not a stale leftover container.
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

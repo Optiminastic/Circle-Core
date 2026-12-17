@@ -35,7 +35,10 @@ services:
       - internal
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
     container_name: circle-be-api
     restart: unless-stopped
     env_file: .env

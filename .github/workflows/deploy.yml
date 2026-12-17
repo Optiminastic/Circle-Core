@@ -45,21 +45,32 @@ jobs:
           cd /opt/circle-be
           echo ">>> git pull"
           git pull --ff-only
-          echo ">>> docker compose up -d --build"
-          docker compose up -d --build
+          export GIT_SHA="$(git rev-parse HEAD)"
+          echo ">>> deploying commit $GIT_SHA"
+          echo ">>> docker compose up -d --build --force-recreate"
+          # --force-recreate: without it, Compose skips recreating the
+          # container whenever it thinks the image/config is unchanged,
+          # which can silently leave a stale container (old code) running
+          # while still reporting "up to date" / "healthy".
+          docker compose up -d --build --force-recreate api
           echo ">>> health check"
           ok=0
           for i in $(seq 1 20); do
-            if docker exec circle-be-api curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; then
-              ok=1; break
+            resp="$(docker exec circle-be-api curl -fsS http://localhost:8000/api/health 2>/dev/null || true)"
+            if [ -n "$resp" ]; then
+              if echo "$resp" | grep -q "\"git_sha\":\"$GIT_SHA\""; then
+                ok=1; break
+              else
+                echo "Health check responded but with a different git_sha (stale container?): $resp"
+              fi
             fi
             sleep 3
           done
           if [ "$ok" != "1" ]; then
-            echo "HEALTH CHECK FAILED"
+            echo "HEALTH CHECK FAILED — container never reported git_sha=$GIT_SHA"
             docker compose logs --tail 60 api || true
             exit 1
           fi
-          echo ">>> Deployed and healthy."
+          echo ">>> Deployed and healthy at $GIT_SHA."
           '
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "bash -s" <<< "$REMOTE_SCRIPT"
