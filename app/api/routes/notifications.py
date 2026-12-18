@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.api.dependencies import get_audit_service, get_repository, require_user
 from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.repositories.base import DocumentRepository
 from app.services.audit_service import AuditService
 from app.services.email_sender import send_custom_email, send_schedule_email, send_test_email
@@ -26,6 +27,46 @@ router = APIRouter(
     prefix="/api/notifications", tags=["notifications"], dependencies=[Depends(require_user)]
 )
 
+logger = get_logger("curcle.notifications")
+
+
+def _blocked_recipient_mismatch(
+    repo: DocumentRepository, audit: AuditService, user: dict[str, Any], *, candidate_id: str | None, to: str, kind: str
+) -> bool:
+    """Containment guard added after the 2026-12 candidate-ID-collision incident
+    (see docs/INCIDENT_ID_COLLISION.md): a recycled/collided candidate id can
+    carry a stale or mismatched email, so a candidate-facing send is blocked
+    whenever the live candidate record's email does not match the intended
+    recipient. `candidate_id` is optional during rollout — a caller that does
+    not yet pass one is not guarded (fails open), so this never breaks an
+    existing flow; every block is logged and audited so nothing fails silently.
+    This is deliberately narrow (own entity, own field) pending the real fix
+    (server-side IDs + a non-reusable identity) in Phase 1-2."""
+    if not candidate_id:
+        return False
+    candidate = repo.get("candidates", candidate_id)
+    reason = None
+    if candidate is None:
+        reason = "candidate_not_found"
+    else:
+        current_email = (candidate.get("email") or "").strip().lower()
+        if current_email and to.strip().lower() != current_email:
+            reason = "recipient_mismatch"
+    if reason is None:
+        return False
+    logger.warning(
+        "Blocked %s send to %s for candidateId=%s: %s", kind, to, candidate_id, reason
+    )
+    audit.record(
+        actor=user,
+        action="email.blocked_mismatch",
+        summary=f"Blocked a {kind} email to {to} — {reason} for candidate {candidate_id}",
+        entity_type="email",
+        entity_label=to,
+        metadata={"kind": kind, "to": to, "candidateId": candidate_id, "reason": reason},
+    )
+    return True
+
 
 class ScheduleEmailIn(BaseModel):
     to: str
@@ -33,12 +74,15 @@ class ScheduleEmailIn(BaseModel):
     type: str  # 'HR Call' | 'IQ Test' | 'Assessment' | 'Interview'
     dateTimeIso: str
     notes: str | None = None
+    # Optional while frontend callers are migrated — see _blocked_recipient_mismatch.
+    candidateId: str | None = None
 
 
 @router.post("/schedule-email")
 def schedule_email(
     payload: ScheduleEmailIn,
     settings: Settings = Depends(get_settings),
+    repo: DocumentRepository = Depends(get_repository),
     user: dict[str, Any] = Depends(require_user),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, Any]:
@@ -46,6 +90,10 @@ def schedule_email(
         return {"sent": False, "reason": "no_recipient"}
     if not settings.has_smtp:
         return {"sent": False, "reason": "not_configured"}
+    if _blocked_recipient_mismatch(
+        repo, audit, user, candidate_id=payload.candidateId, to=payload.to.strip(), kind=payload.type
+    ):
+        return {"sent": False, "reason": "recipient_mismatch"}
 
     sent = send_schedule_email(
         settings=settings,
@@ -78,6 +126,8 @@ class TestEmailIn(BaseModel):
     durationMin: int | None = None
     dateTimeIso: str | None = None
     salary: str | None = None
+    # Optional while frontend callers are migrated — see _blocked_recipient_mismatch.
+    candidateId: str | None = None
 
 
 @router.post("/test-email")
@@ -92,6 +142,10 @@ def test_email(
         return {"sent": False, "reason": "no_recipient"}
     if not settings.has_smtp:
         return {"sent": False, "reason": "not_configured"}
+    if _blocked_recipient_mismatch(
+        repo, audit, user, candidate_id=payload.candidateId, to=payload.to.strip(), kind=payload.template
+    ):
+        return {"sent": False, "reason": "recipient_mismatch"}
 
     def _log(sent: bool) -> None:
         if sent:
@@ -177,12 +231,15 @@ class CustomEmailIn(BaseModel):
     # candidate-facing results emails like a rejection, which should come from
     # notification@, not whatever the general sender is configured as.
     fromNotification: bool = False
+    # Optional while frontend callers are migrated — see _blocked_recipient_mismatch.
+    candidateId: str | None = None
 
 
 @router.post("/custom-email")
 def custom_email(
     payload: CustomEmailIn,
     settings: Settings = Depends(get_settings),
+    repo: DocumentRepository = Depends(get_repository),
     user: dict[str, Any] = Depends(require_user),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, Any]:
@@ -197,6 +254,10 @@ def custom_email(
         return {"sent": False, "reason": "empty"}
     if not settings.has_smtp:
         return {"sent": False, "reason": "not_configured"}
+    if _blocked_recipient_mismatch(
+        repo, audit, user, candidate_id=payload.candidateId, to=payload.to.strip(), kind="custom"
+    ):
+        return {"sent": False, "reason": "recipient_mismatch"}
 
     sent = send_custom_email(
         settings=settings,
