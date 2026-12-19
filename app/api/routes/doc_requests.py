@@ -152,6 +152,7 @@ def upload_request_document(
     request = repo.get(TABLE, token)
     if request is None:
         raise NotFoundError("This upload link is invalid.")
+    _check_not_held(request)
     if _is_expired(request):
         raise ValidationError("This upload link has expired. Please ask HR for a new one.")
 
@@ -316,6 +317,7 @@ def confirm_submission(
     that the number came off the document rather than off a keyboard.
     """
     request = _load_request(repo, token)
+    _check_not_held(request)
     if _is_expired(request):
         raise ValidationError("This link has expired. Please ask HR for a new one.")
 
@@ -369,7 +371,22 @@ def _find_submission(request: dict[str, Any], doc_type: str) -> dict[str, Any]:
     return submission
 
 
+_HELD_MESSAGE = "This link is no longer active. Please contact HR."
+
+
+def _check_not_held(request: dict[str, Any]) -> None:
+    if request.get("held"):
+        # Quarantined during the 2026-12 candidate-ID-collision reconciliation
+        # (see docs/INCIDENT_ID_COLLISION.md). Same neutral wording regardless
+        # of why — never reveal the reason to whoever is holding the link.
+        raise ValidationError(_HELD_MESSAGE)
+
+
 def _load_request(repo: DocumentRepository, request_id: str) -> dict[str, Any]:
+    """Shared by the public confirm step AND the HR-only extract/review
+    endpoints below — held status is only enforced at the public call site
+    (`confirm_submission`), since HR must still be able to review a held
+    request as part of reconciling it."""
     request = repo.get(TABLE, request_id)
     if request is None:
         raise NotFoundError("Document request not found.")

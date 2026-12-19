@@ -64,9 +64,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_HELD_MESSAGE = "This link is no longer active — please contact HR."
+
+
 def _load(service: ResourceService, token: str) -> dict[str, Any]:
     # NotFoundError -> 404, same as a bad/expired link.
-    return service.get(get_resource(_INVITES), token)
+    invite = service.get(get_resource(_INVITES), token)
+    if invite.get("held"):
+        # Quarantined during the 2026-12 candidate-ID-collision reconciliation
+        # (see docs/INCIDENT_ID_COLLISION.md). Same neutral message as an
+        # expired link — never reveal why a specific invite is blocked.
+        raise HTTPException(status_code=410, detail=_HELD_MESSAGE)
+    return invite
 
 
 def _questions_for(service: ResourceService, invite: dict[str, Any]) -> list[dict[str, Any]]:
