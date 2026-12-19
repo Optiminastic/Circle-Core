@@ -30,6 +30,17 @@ router = APIRouter(
 logger = get_logger("curcle.notifications")
 
 
+# TODO(id-collision-incident, 2026-12): candidateId is optional on every
+# candidate-facing send so un-migrated callers fail open. Once every real
+# frontend call site passes it (circle-fe PR for Phase 0b/0c landed 2026-12-19
+# — re-check for any new candidate-facing send added after that date that
+# skips it), flip `_blocked_recipient_mismatch` to fail CLOSED when
+# candidate_id is missing, i.e. treat "no candidateId" itself as a block
+# reason on these three endpoints. That's what actually closes the hole this
+# incident exploited, rather than just catching a mismatch when one happens
+# to be supplied.
+
+
 def _held_item_reason(repo: DocumentRepository, candidate_id: str) -> str | None:
     """Is this candidate's pipeline on hold for the ID-collision reconciliation
     (Phase 4)? Checked by candidateId rather than a specific invite/request id,

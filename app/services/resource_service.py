@@ -164,18 +164,31 @@ class ResourceService:
         return item
 
     def create(self, resource: ResourceDef, payload: Document) -> Document:
+        # `insert` — not `upsert` — means a reused id now 409s instead of
+        # silently overwriting someone else's row. For candidates, interviews
+        # and jobs the id itself should already be a collision-free one drawn
+        # from `POST /api/resource-codes/allocate/{resource}` (same pattern as
+        # employees' `/api/employee-codes/allocate`) — this insert is what
+        # makes that safe even if a caller skips the allocator. See
+        # docs/INCIDENT_ID_COLLISION.md.
         item_id = str(payload.get(resource.id_field) or uuid.uuid4().hex[:8])
         payload[resource.id_field] = item_id
-        return self._repo.upsert(resource.table, item_id, payload)
+        return self._repo.insert(resource.table, item_id, payload)
 
     def replace(self, resource: ResourceDef, item_id: str, payload: Document) -> Document:
         payload[resource.id_field] = item_id
-        return self._repo.upsert(resource.table, item_id, payload)
+        updated = self._repo.update_existing(resource.table, item_id, payload)
+        if updated is None:
+            raise NotFoundError(f"{resource.slug} '{item_id}' not found")
+        return updated
 
     def patch(self, resource: ResourceDef, item_id: str, changes: Document) -> Document:
         existing = self.get(resource, item_id)
         existing.update(changes)
-        return self._repo.upsert(resource.table, item_id, existing)
+        updated = self._repo.update_existing(resource.table, item_id, existing)
+        if updated is None:
+            raise NotFoundError(f"{resource.slug} '{item_id}' not found")
+        return updated
 
     def delete(self, resource: ResourceDef, item_id: str) -> None:
         if not self._repo.delete(resource.table, item_id):

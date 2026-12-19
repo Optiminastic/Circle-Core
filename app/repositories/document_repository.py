@@ -14,12 +14,12 @@ from datetime import datetime
 from typing import Any, Callable, TypeVar
 
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 T = TypeVar("T")
 
-from app.core.errors import RepositoryError
+from app.core.errors import ConflictError, RepositoryError
 from app.core.logging import get_logger
 from app.repositories.base import Document
 
@@ -326,6 +326,51 @@ class SqlAlchemyDocumentRepository:
         except SQLAlchemyError as exc:
             self._session.rollback()
             raise RepositoryError(f"Failed to save '{table}/{item_id}'") from exc
+
+    def insert(self, table: str, item_id: str, data: Document) -> Document:
+        """Create a brand-new row. Never overwrites — raises ConflictError if
+        `item_id` is already taken, instead of `upsert`'s silent replace.
+
+        This is what `create()` must use: an attacker or a stale client that
+        supplies a reused id gets a 409, not someone else's record quietly
+        replaced. See docs/INCIDENT_ID_COLLISION.md.
+        """
+        try:
+            self._run(
+                lambda: self._session.execute(
+                    text(f'INSERT INTO "{table}" (id, data) VALUES (:id, CAST(:data AS JSONB))'),
+                    {"id": item_id, "data": json.dumps(data)},
+                )
+            )
+            self._session.commit()
+            return data
+        except IntegrityError as exc:
+            self._session.rollback()
+            raise ConflictError(f"'{table}/{item_id}' already exists") from exc
+        except SQLAlchemyError as exc:
+            self._session.rollback()
+            raise RepositoryError(f"Failed to create '{table}/{item_id}'") from exc
+
+    def update_existing(self, table: str, item_id: str, data: Document) -> Document | None:
+        """Update a row that must already exist. Returns None (does not
+        create) if `item_id` has no row — callers map that to 404.
+
+        Closes the race `get()`-then-`upsert()` would leave open: a row
+        deleted between those two calls would otherwise be silently
+        recreated by the upsert instead of correctly 404ing.
+        """
+        try:
+            result = self._run(
+                lambda: self._session.execute(
+                    text(f'UPDATE "{table}" SET data = CAST(:data AS JSONB), updated_at = now() WHERE id = :id'),
+                    {"id": item_id, "data": json.dumps(data)},
+                )
+            )
+            self._session.commit()
+            return data if result.rowcount > 0 else None
+        except SQLAlchemyError as exc:
+            self._session.rollback()
+            raise RepositoryError(f"Failed to update '{table}/{item_id}'") from exc
 
     def delete(self, table: str, item_id: str) -> bool:
         try:

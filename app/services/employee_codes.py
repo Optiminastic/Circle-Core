@@ -1,7 +1,7 @@
 """Employee code allocation — the one place an `EMP-####` code is minted.
 
 Employee codes are the primary key of the `employees` table, so they must be
-unique. Uniqueness comes from a Postgres sequence (see `_EMPLOYEE_CODE_SEQ_DDL`
+unique. Uniqueness comes from a Postgres sequence (see `_CODE_SEQUENCES`
 in `app.db.database`) rather than from checking-before-insert, which races.
 
 This deliberately lives server-side. The previous scheme generated codes in the

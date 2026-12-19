@@ -52,26 +52,46 @@ _INDEX_DDL = (
 # client-side `randomId('EMP', 9000, 1000)` picked a random number in 1000-9999 with
 # no uniqueness check, which silently overwrites an existing employee on collision
 # (~8% likely at 40 staff, a coin flip by ~110).
+#
+# Candidate ("CAN-"), interview ("INT-") and job ("JOB-") ids had the exact same
+# problem (see docs/INCIDENT_ID_COLLISION.md) and get the same fix here, generalized:
+# one sequence per (table, prefix), each fast-forwarded past its highest existing
+# numeric suffix at every boot so a freshly created sequence can never hand out a
+# number already in use.
 _EMPLOYEE_CODE_SEQ = "employee_code_seq"
-_EMPLOYEE_CODE_SEQ_DDL = f'CREATE SEQUENCE IF NOT EXISTS "{_EMPLOYEE_CODE_SEQ}" AS bigint MINVALUE 1000 START 1000'
 
-# Advance the sequence past any code already issued by the old random scheme, so a
-# freshly created sequence cannot hand out a number that is already in use.
-# GREATEST(...) means this only ever moves forward — re-running it can never rewind
-# the sequence and reissue codes. Safe to run on every boot.
-_EMPLOYEE_CODE_SEQ_SYNC = f"""
-SELECT setval(
-    '{_EMPLOYEE_CODE_SEQ}',
-    GREATEST(
-        (SELECT last_value FROM "{_EMPLOYEE_CODE_SEQ}"),
-        COALESCE((SELECT MAX(substring(id from 5)::bigint)
-                    FROM employees
-                   WHERE id ~ '^EMP-[0-9]+$'), 0),
-        1000
-    ),
-    true
+#: (sequence name, table, id prefix). The prefix's length must match across a
+#: table's existing ids for the sync query's `substring(id from len(prefix)+1)`
+#: to land on the right starting character.
+_CODE_SEQUENCES: tuple[tuple[str, str, str], ...] = (
+    (_EMPLOYEE_CODE_SEQ, "employees", "EMP-"),
+    ("candidate_code_seq", "candidates", "CAN-"),
+    ("interview_code_seq", "interviews", "INT-"),
+    ("job_code_seq", "jobs", "JOB-"),
 )
-"""
+
+
+def _code_seq_ddl(seq_name: str) -> str:
+    return f'CREATE SEQUENCE IF NOT EXISTS "{seq_name}" AS bigint MINVALUE 1000 START 1000'
+
+
+def _code_seq_sync_sql(seq_name: str, table: str, prefix: str) -> str:
+    # GREATEST(...) only ever moves forward — re-running this can never rewind
+    # the sequence and reissue an id. Safe to run on every boot.
+    start = len(prefix) + 1
+    return f"""
+    SELECT setval(
+        '{seq_name}',
+        GREATEST(
+            (SELECT last_value FROM "{seq_name}"),
+            COALESCE((SELECT MAX(substring(id from {start})::bigint)
+                        FROM "{table}"
+                       WHERE id ~ '^{prefix}[0-9]+$'), 0),
+            1000
+        ),
+        true
+    )
+    """
 
 
 class Database:
@@ -199,22 +219,24 @@ class Database:
         except SQLAlchemyError as exc:
             logger.exception("Failed to ensure tables: %s", exc)
 
-    def ensure_employee_code_sequence(self) -> None:
-        """Create the employee-code sequence and fast-forward it past existing codes.
+    def ensure_code_sequences(self) -> None:
+        """Create every managed id sequence and fast-forward each past its
+        table's existing ids (employees, candidates, interviews, jobs).
 
-        Must run after ensure_tables — the sync statement reads the `employees`
-        table. A failure here is logged, not raised: the app still serves reads,
-        and allocation surfaces the problem at the point of use instead.
+        Must run after ensure_tables — the sync statement reads each table.
+        Each sequence is independent: one failing (e.g. a table missing) is
+        logged, not raised, and does not stop the others from being ensured.
         """
         if self._engine is None:
             return
-        try:
-            with self._engine.begin() as conn:
-                conn.execute(text(_EMPLOYEE_CODE_SEQ_DDL))
-                last = conn.execute(text(_EMPLOYEE_CODE_SEQ_SYNC)).scalar_one()
-            logger.info("Employee code sequence ready (next code will be EMP-%d).", last + 1)
-        except SQLAlchemyError as exc:
-            logger.exception("Failed to ensure employee code sequence: %s", exc)
+        for seq_name, table, prefix in _CODE_SEQUENCES:
+            try:
+                with self._engine.begin() as conn:
+                    conn.execute(text(_code_seq_ddl(seq_name)))
+                    last = conn.execute(text(_code_seq_sync_sql(seq_name, table, prefix))).scalar_one()
+                logger.info("%s ready (next code will be %s%d).", seq_name, prefix, last + 1)
+            except SQLAlchemyError as exc:
+                logger.exception("Failed to ensure %s: %s", seq_name, exc)
 
     def ensure_identity_outbox(self) -> None:
         """Create the id-sync push outbox. Logged, not raised, like the others: the

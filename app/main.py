@@ -36,6 +36,7 @@ from app.api.routes import (
     meta,
     notifications,
     public,
+    resource_codes,
     resources,
     sarvam_webhook,
     screening_calls,
@@ -80,9 +81,10 @@ def create_app() -> FastAPI:
         database.connect()
         if settings.auto_create_tables:
             database.ensure_tables([*all_tables(), "documents", "email_otps", "audit_events", "screening_calls"])
-            # Must follow ensure_tables: the sync statement reads `employees` to
-            # fast-forward the sequence past codes the old random scheme issued.
-            database.ensure_employee_code_sequence()
+            # Must follow ensure_tables: the sync statements read each managed
+            # table to fast-forward its sequence past ids the old random
+            # scheme issued (employees, candidates, interviews, jobs).
+            database.ensure_code_sequences()
             # Seed the default dashboard accounts (hashed) on a fresh DB. Existing
             # accounts are left as-is (legacy plaintext rows are upgraded to a hash
             # on their next successful login).
@@ -352,6 +354,7 @@ def create_app() -> FastAPI:
     app.include_router(vapi_webhook.router)
     app.include_router(sarvam_webhook.router)
     app.include_router(employee_codes.router)
+    app.include_router(resource_codes.router)
     # Server-to-server pay/bank/documents for Avora (own secret). Literal
     # /api/internal/avora/* paths, before the generic /api/{resource} router.
     app.include_router(avora_internal.router)
