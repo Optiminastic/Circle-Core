@@ -49,7 +49,7 @@ def allocate_code(session: Session, table: str) -> str:
         ).first()
         if taken is None:
             return code
-        logger.warning("%s code %s was already taken; drawing another.", table, code)
+        logger.warning("%s code %s was already taken; drawing another.", prefix, code)
     raise RepositoryError(
         f"Could not allocate a free id for '{table}' after several attempts. "
         f"The {seq_name} sequence is likely behind the existing data."

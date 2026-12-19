@@ -31,5 +31,5 @@ def allocate(resource: str, session: Session = Depends(get_session)) -> dict[str
     # `allocate_code` itself raises ValidationError (422) for an unrecognized
     # resource — no need to duplicate that check here.
     code = allocate_code(session, resource)
-    logger.info("Allocated %s code %s", resource, code)
+    logger.info("Allocated code %s", code)
     return {"code": code}
