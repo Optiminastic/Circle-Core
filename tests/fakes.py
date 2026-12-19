@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from app.core.errors import ConflictError
 from app.services.voice_call_provider import CreatedCall, VoiceCallError
 
 Document = dict[str, Any]
@@ -46,6 +47,18 @@ class InMemoryDocumentRepository:
         return copy.deepcopy(doc) if doc is not None else None
 
     def upsert(self, table: str, item_id: str, data: Document) -> Document:
+        self._table(table)[item_id] = copy.deepcopy(data)
+        return data
+
+    def insert(self, table: str, item_id: str, data: Document) -> Document:
+        if item_id in self._table(table):
+            raise ConflictError(f"'{table}/{item_id}' already exists")
+        self._table(table)[item_id] = copy.deepcopy(data)
+        return data
+
+    def update_existing(self, table: str, item_id: str, data: Document) -> Document | None:
+        if item_id not in self._table(table):
+            return None
         self._table(table)[item_id] = copy.deepcopy(data)
         return data
 

@@ -48,6 +48,13 @@ class AuthError(AppError):
     code = "forbidden"
 
 
+class ConflictError(AppError):
+    """The requested id is already in use."""
+
+    status_code = 409
+    code = "conflict"
+
+
 class RateLimitedError(AppError):
     """Too many requests — slow down and retry later."""
 
